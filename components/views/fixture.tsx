@@ -52,7 +52,7 @@ export default function FixtureView() {
           const fetchedMatches = data as MatchWithTeams[] || []
           setMatches(fetchedMatches)
           
-          const regulares = fetchedMatches.filter(m => m.fase < 10)
+          const regulares = fetchedMatches.filter(m => !m.round_name)
           const fasesUnicas = Array.from(new Set(regulares.map(m => m.fase))).sort((a, b) => a - b)
           setAvailableFases(fasesUnicas)
           
