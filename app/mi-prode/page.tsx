@@ -1,13 +1,26 @@
 'use client'
 
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/database.types'
 import Link from 'next/link'
 import { calculateProdePoints } from '@/lib/utils'
 
-type Team = Database['public']['Tables']['teams']['Row']
-type Match = Database['public']['Tables']['matches']['Row']
+type Competition = 'liga' | 'futsal'
+
+type Team = Database['public']['Tables']['teams']['Row'] & {
+  competition?: Competition
+  zone_code?: string | null
+}
+
+type Match = Database['public']['Tables']['matches']['Row'] & {
+  competition?: Competition
+  zone_code?: string | null
+  stage_type?: string | null
+  home_seed?: string | null
+  away_seed?: string | null
+}
+
 type Prediction = Database['public']['Tables']['predictions']['Row']
 
 type MatchWithTeams = Match & {
@@ -22,17 +35,22 @@ type PredictionState = {
   updated_at?: string
 }
 
+const COMPETITIONS: { id: Competition; label: string }[] = [
+  { id: 'liga', label: 'Liga' },
+  { id: 'futsal', label: 'Futsal' },
+]
+
 export default function MiProdeView() {
+  const [competition, setCompetition] = useState<Competition>('liga')
   const [matches, setMatches] = useState<MatchWithTeams[]>([])
-  
+
   const [availableInstances, setAvailableInstances] = useState<(number | string)[]>([])
   const [currentInstance, setCurrentInstance] = useState<number | string>(1)
-  
+
   const [selectedTeamId, setSelectedTeamId] = useState<number | null>(null)
-  
   const [predictions, setPredictions] = useState<Record<number, PredictionState>>({})
   const [userId, setUserId] = useState<string | null>(null)
-  
+
   const [loading, setLoading] = useState(true)
   const [isFadingOut, setIsFadingOut] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -41,147 +59,183 @@ export default function MiProdeView() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
 
+  const getUnlockedPhases = useCallback((list: MatchWithTeams[], comp: Competition) => {
+    const isComplete = (m: MatchWithTeams) =>
+      m.status === 'finished' && m.home_goals !== null && m.away_goals !== null
+
+    if (comp === 'futsal') {
+      const grupos = list.filter((m) => m.fase >= 1 && m.fase <= 3)
+      const repechaje = list.filter((m) => m.fase === 4)
+      const cuartos = list.filter((m) => m.fase === 5)
+      const semis = list.filter((m) => m.fase === 6)
+
+      const gruposDone = grupos.length > 0 && grupos.every(isComplete)
+      const repechajeDone = repechaje.length > 0 && repechaje.every(isComplete)
+      const cuartosDone = cuartos.length > 0 && cuartos.every(isComplete)
+      const semisDone = semis.length > 0 && semis.every(isComplete)
+
+      return (fase: number) => {
+        if (fase <= 3) return true
+        if (fase === 4) return gruposDone
+        if (fase === 5) return repechajeDone
+        if (fase === 6) return cuartosDone
+        if (fase >= 7) return semisDone
+        return false
+      }
+    }
+
+    const reg = list.filter((m) => m.fase >= 1 && m.fase <= 11)
+    const cuar = list.filter((m) => m.fase === 12)
+    const sem = list.filter((m) => m.fase === 13)
+    const ter = list.filter((m) => m.fase === 14)
+
+    const regDone = reg.length > 0 && reg.every(isComplete)
+    const cuarDone = cuar.length > 0 && cuar.every(isComplete)
+    const semDone = sem.length > 0 && sem.every(isComplete)
+    const terDone = ter.length > 0 && ter.every(isComplete)
+
+    return (fase: number) => {
+      if (fase <= 11) return true
+      if (fase === 12) return regDone
+      if (fase === 13) return cuarDone
+      if (fase === 14) return semDone
+      if (fase >= 15) return terDone
+      return false
+    }
+  }, [])
+
   useEffect(() => {
+    let active = true
+
     async function loadData() {
+      setLoading(true)
+      setIsFadingOut(false)
+      setError(null)
+      setSuccessMsg(null)
+      setSelectedTeamId(null)
+
       try {
         const supabase = createClient()
-        
+
         const { data: authData, error: authError } = await supabase.auth.getUser()
         if (authError || !authData.user) {
+          if (!active) return
           setError('Tenés que iniciar sesión para cargar tu prode.')
           setIsFadingOut(true)
-          setTimeout(() => setLoading(false), 500)
+          setTimeout(() => active && setLoading(false), 300)
           return
         }
-        
+
         const currentUser = authData.user.id
+        if (!active) return
         setUserId(currentUser)
 
         const { data: matchesData, error: matchesError } = await supabase
           .from('matches')
           .select(`*, home_team:teams!matches_home_team_id_fkey(*), away_team:teams!matches_away_team_id_fkey(*)`)
+          .eq('competition', competition)
           .order('fase', { ascending: true })
           .order('kickoff', { ascending: true })
 
         if (matchesError) throw matchesError
+        if (!active) return
 
         const fetchedMatches = (matchesData as MatchWithTeams[]) || []
         setMatches(fetchedMatches)
 
-        const isMatchComplete = (m: MatchWithTeams) => 
-          m.status === 'finished' && m.home_goals !== null && m.away_goals !== null
-
-        const regComplete = fetchedMatches.filter(m => m.fase >= 1 && m.fase <= 11).length > 0 && 
-                            fetchedMatches.filter(m => m.fase >= 1 && m.fase <= 11).every(isMatchComplete)
-        
-        const cuarComplete = fetchedMatches.filter(m => m.fase === 12).length > 0 && 
-                             fetchedMatches.filter(m => m.fase === 12).every(isMatchComplete)
-        
-        const semComplete = fetchedMatches.filter(m => m.fase === 13).length > 0 && 
-                            fetchedMatches.filter(m => m.fase === 13).every(isMatchComplete)
-        
-        const terComplete = fetchedMatches.filter(m => m.fase === 14).length > 0 && 
-                            fetchedMatches.filter(m => m.fase === 14).every(isMatchComplete)
-
-        const checkFetchedPhaseUnlocked = (fase: number) => {
-          if (fase <= 11) return true
-          if (fase === 12) return regComplete
-          if (fase === 13) return cuarComplete
-          if (fase === 14) return semComplete
-          if (fase >= 15) return terComplete
-          return false
-        }
+        const isPhaseUnlocked = getUnlockedPhases(fetchedMatches, competition)
+        const maxRegularFase = competition === 'futsal' ? 3 : 11
 
         const fasesNumericas = Array.from(
           new Set(
             fetchedMatches
-              .map(m => m.fase)
-              .filter((fase): fase is number => fase >= 1 && fase <= 11 && checkFetchedPhaseUnlocked(fase))
+              .map((m) => m.fase)
+              .filter((fase): fase is number => fase >= 1 && fase <= maxRegularFase && isPhaseUnlocked(fase))
           )
         ).sort((a, b) => a - b)
 
-        const playoffs = fetchedMatches.filter(
-          m => !!m.round_name && m.fase > 11
-        )
-
         const playoffsNombres: string[] = []
+        fetchedMatches
+          .filter((m) => !!m.round_name && m.fase > maxRegularFase)
+          .forEach((match) => {
+            if (isPhaseUnlocked(match.fase) && match.round_name && !playoffsNombres.includes(match.round_name)) {
+              playoffsNombres.push(match.round_name)
+            }
+          })
 
-        playoffs.forEach(match => {
-          if (
-            checkFetchedPhaseUnlocked(match.fase) && 
-            match.round_name &&
-            !playoffsNombres.includes(match.round_name)
-          ) {
-            playoffsNombres.push(match.round_name)
-          }
-        })
+        const instances = [...fasesNumericas, ...playoffsNombres]
+        setAvailableInstances(instances)
 
-        const todasLasInstancias = [
-          ...fasesNumericas,
-          ...playoffsNombres
-        ]
-
-        setAvailableInstances(todasLasInstancias)
-
-        const activeMatch = fetchedMatches.find(m => m.status === 'pending' && checkFetchedPhaseUnlocked(m.fase))
+        const activeMatch = fetchedMatches.find((m) => m.status === 'pending' && isPhaseUnlocked(m.fase))
         if (activeMatch) {
           setCurrentInstance(activeMatch.round_name || activeMatch.fase)
-        } else if (todasLasInstancias.length > 0) {
-          setCurrentInstance(todasLasInstancias[todasLasInstancias.length - 1])
+        } else if (instances.length > 0) {
+          setCurrentInstance(instances[instances.length - 1])
+        } else {
+          setCurrentInstance(1)
         }
 
-        const { data: predsData, error: predsError } = await supabase
-          .from('predictions')
-          .select('*')
-          .eq('profile_id', currentUser) as { data: Prediction[] | null, error: any };
+        const matchIds = fetchedMatches.map((m) => m.id)
+        if (matchIds.length > 0) {
+          const { data: predsData, error: predsError } = await supabase
+            .from('predictions')
+            .select('*')
+            .eq('profile_id', currentUser)
+            .in('match_id', matchIds) as { data: Prediction[] | null; error: any }
 
-        if (predsError) throw predsError
+          if (predsError) throw predsError
+          if (!active) return
 
-        const predsMap: Record<number, PredictionState> = {}
-        if (predsData) {
-          predsData.forEach(p => {
+          const predsMap: Record<number, PredictionState> = {}
+          predsData?.forEach((p) => {
             if (p.match_id) {
               predsMap[p.match_id] = {
                 id: p.id,
                 home_goals: p.home_goals.toString(),
                 away_goals: p.away_goals.toString(),
-                updated_at: p.updated_at || p.created_at
+                updated_at: p.updated_at || p.created_at,
               }
             }
           })
+          setPredictions(predsMap)
+        } else {
+          setPredictions({})
         }
-        setPredictions(predsMap)
-
-      } catch (err: any) {
+      } catch (err) {
         console.error(err)
-        setError('Error al cargar los datos.')
+        if (active) setError('Error al cargar los datos.')
       } finally {
-        setIsFadingOut(true)
-        setTimeout(() => setLoading(false), 500)
+        if (active) {
+          setIsFadingOut(true)
+          setTimeout(() => active && setLoading(false), 300)
+        }
       }
     }
 
     loadData()
-  }, [])
+    return () => {
+      active = false
+    }
+  }, [competition, getUnlockedPhases])
 
   useEffect(() => {
     if (videoRef.current) {
-      videoRef.current.playbackRate = 2.0;
+      videoRef.current.playbackRate = 2.0
     }
-  }, [loading]);
+  }, [loading])
 
   const handlePredictionChange = (matchId: number, team: 'home' | 'away', value: string) => {
     if (value !== '' && !/^\d+$/.test(value)) return
 
-    setPredictions(prev => ({
+    setPredictions((prev) => ({
       ...prev,
       [matchId]: {
         ...prev[matchId],
-        home_goals: team === 'home' ? value : (prev[matchId]?.home_goals || ''),
-        away_goals: team === 'away' ? value : (prev[matchId]?.away_goals || ''),
-      }
+        home_goals: team === 'home' ? value : prev[matchId]?.home_goals || '',
+        away_goals: team === 'away' ? value : prev[matchId]?.away_goals || '',
+      },
     }))
-    
+
     if (successMsg) setSuccessMsg(null)
   }
 
@@ -191,63 +245,52 @@ export default function MiProdeView() {
     setError(null)
     setSuccessMsg(null)
 
-const supabase = createClient()
-    
-    const toInsert: Database['public']['Tables']['predictions']['Insert'][] = []
-    const toUpdate: Database['public']['Tables']['predictions']['Update'][] = []
+    const supabase = createClient()
+    const visibleMatchIds = new Set(matches.map((m) => m.id))
 
-    Object.entries(predictions).forEach(([matchIdStr, pred]) => {
-      const matchId = parseInt(matchIdStr)
-      if (pred.home_goals !== '' && pred.away_goals !== '') {
-        const payload = {
-          match_id: matchId,
-          profile_id: userId,
-          home_goals: parseInt(pred.home_goals),
-          away_goals: parseInt(pred.away_goals)
-        }
+    const rowsToUpsert = Object.entries(predictions)
+      .filter(([matchIdStr, pred]) => {
+        const matchId = parseInt(matchIdStr, 10)
+        return visibleMatchIds.has(matchId) && pred.home_goals !== '' && pred.away_goals !== ''
+      })
+      .map(([matchIdStr, pred]) => ({
+        ...(pred.id ? { id: pred.id } : {}),
+        match_id: parseInt(matchIdStr, 10),
+        profile_id: userId,
+        home_goals: parseInt(pred.home_goals, 10),
+        away_goals: parseInt(pred.away_goals, 10),
+      }))
 
-        if (pred.id) {
-          toUpdate.push({ ...payload, id: pred.id })
-        } else {
-          toInsert.push(payload)
-        }
-      }
-    })
+    try {
+      if (rowsToUpsert.length > 0) {
+        const { data, error: saveError } = await supabase
+          .from('predictions')
+          .upsert(rowsToUpsert as any, { onConflict: 'profile_id,match_id' })
+          .select()
 
-try {
-      for (const item of toUpdate) {
-        // @ts-ignore
-        const { error } = await supabase.from('predictions').update(item).eq('id', item.id as number)
-        if (error) throw error
-      }
+        if (saveError) throw saveError
 
-      if (toInsert.length > 0) {
-        // @ts-ignore
-        const { data, error } = await supabase.from('predictions').insert(toInsert).select()
-        if (error) throw error
-        
         if (data) {
-          setPredictions(prev => {
-            const newState = { ...prev }
-            const now = new Date().toISOString()
+          const now = new Date().toISOString()
+          setPredictions((prev) => {
+            const next = { ...prev }
             data.forEach((p: any) => {
               if (p.match_id) {
-                newState[p.match_id].id = p.id
-                newState[p.match_id].updated_at = now
+                next[p.match_id] = {
+                  id: p.id,
+                  home_goals: p.home_goals.toString(),
+                  away_goals: p.away_goals.toString(),
+                  updated_at: now,
+                }
               }
             })
-            toUpdate.forEach(u => {
-            if (u.match_id && newState[u.match_id]) {
-               newState[u.match_id].updated_at = now
-            }
-          })
-            return newState
+            return next
           })
         }
       }
 
       setSuccessMsg('¡Pronósticos guardados correctamente!')
-    } catch (err: any) {
+    } catch (err) {
       console.error(err)
       setError('Hubo un error al guardar tus pronósticos.')
     } finally {
@@ -256,33 +299,33 @@ try {
   }
 
   const handlePrevInstance = () => {
-    const currentIndex = availableInstances.indexOf(currentInstance)
-    if (currentIndex > 0) setCurrentInstance(availableInstances[currentIndex - 1])
+    const idx = availableInstances.indexOf(currentInstance)
+    if (idx > 0) setCurrentInstance(availableInstances[idx - 1])
   }
 
   const handleNextInstance = () => {
-    const currentIndex = availableInstances.indexOf(currentInstance)
-    if (currentIndex < availableInstances.length - 1) setCurrentInstance(availableInstances[currentIndex + 1])
+    const idx = availableInstances.indexOf(currentInstance)
+    if (idx < availableInstances.length - 1) setCurrentInstance(availableInstances[idx + 1])
   }
 
   if (loading) {
     return (
-      <div 
+      <div
         className={`w-full min-h-screen flex items-center justify-center transition-opacity duration-500 ease-in-out ${
           isFadingOut ? 'opacity-0' : 'opacity-100'
         }`}
       >
-<video 
-  ref={videoRef}
-  autoPlay 
-  loop 
-  muted 
-  playsInline
-  className="hidden md:block w-48 h-48 md:w-78 md:h-78 object-contain opacity-20 -mt-[200px]" 
->
-  <source src="/assets/loader2.mov" type='video/mp4; codecs="hvc1"' />
-  <source src="/assets/loader2.webm" type="video/webm" />
-</video>
+        <video
+          ref={videoRef}
+          autoPlay
+          loop
+          muted
+          playsInline
+          className="hidden md:block w-48 h-48 md:w-78 md:h-78 object-contain opacity-20 -mt-[200px]"
+        >
+          <source src="/assets/loader2.mov" type='video/mp4; codecs="hvc1"' />
+          <source src="/assets/loader2.webm" type="video/webm" />
+        </video>
       </div>
     )
   }
@@ -291,45 +334,27 @@ try {
     return (
       <div className="w-full min-h-[70vh] flex flex-col items-center justify-center p-4 text-center">
         <h2 className="text-2xl font-bold text-gray-800 mb-4">{error}</h2>
-        <Link href="/login" className="bg-[#043AB7] text-white px-6 py-3 font-bold uppercase tracking-wider hover:bg-opacity-90 transition-all">
+        <Link
+          href="/login"
+          className="bg-[#043AB7] text-white px-6 py-3 font-bold uppercase tracking-wider hover:bg-opacity-90 transition-all"
+        >
           Ir a Iniciar Sesión
         </Link>
       </div>
     )
   }
 
-  const uniqueTeams = Array.from(
-    new Map(
-      matches.flatMap(m => {
-        const teams: [number, Team][] = []
-        if (m.home_team) teams.push([m.home_team.id, m.home_team])
-        if (m.away_team) teams.push([m.away_team.id, m.away_team])
-        return teams
-      })
-    ).values()
-  ).sort((a, b) => (a.short_name || a.name).localeCompare(b.short_name || b.name))
-  
-  const selectedTeam = uniqueTeams.find(team => team.id === selectedTeamId);
-  
-  const isMatchComplete = (m: MatchWithTeams) => m.status === 'finished' && m.home_goals !== null && m.away_goals !== null
-  const regularComplete = matches.filter(m => m.fase >= 1 && m.fase <= 11).length > 0 && matches.filter(m => m.fase >= 1 && m.fase <= 11).every(isMatchComplete)
-  const cuartosComplete = matches.filter(m => m.fase === 12).length > 0 && matches.filter(m => m.fase === 12).every(isMatchComplete)
-  const semisComplete = matches.filter(m => m.fase === 13).length > 0 && matches.filter(m => m.fase === 13).every(isMatchComplete)
-  const tercerComplete = matches.filter(m => m.fase === 14).length > 0 && matches.filter(m => m.fase === 14).every(isMatchComplete)
+  const isPhaseUnlocked = getUnlockedPhases(matches, competition)
 
-  const checkPhaseUnlocked = (fase: number) => {
-    if (fase <= 11) return true
-    if (fase === 12) return regularComplete
-    if (fase === 13) return cuartosComplete
-    if (fase === 14) return semisComplete
-    if (fase >= 15) return tercerComplete
-    return false
-  }
-
-  const matchesToShow = selectedTeamId 
-    ? matches.filter(m => (m.home_team?.id === selectedTeamId || m.away_team?.id === selectedTeamId) && checkPhaseUnlocked(m.fase))
-    : matches.filter(m => typeof currentInstance === 'number' ? m.fase === currentInstance : m.round_name === currentInstance)
-
+  const matchesToShow = selectedTeamId
+    ? matches.filter(
+        (m) =>
+          (m.home_team?.id === selectedTeamId || m.away_team?.id === selectedTeamId) &&
+          isPhaseUnlocked(m.fase)
+      )
+    : matches.filter((m) =>
+        typeof currentInstance === 'number' ? m.fase === currentInstance : m.round_name === currentInstance
+      )
 
   return (
     <div className="relative w-full min-h-screen pb-20">
@@ -342,40 +367,54 @@ try {
           animation: fadeUp 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
           opacity: 0;
         }
-        input[type=number]::-webkit-inner-spin-button, 
-        input[type=number]::-webkit-outer-spin-button { 
-          -webkit-appearance: none; 
-          margin: 0; 
+        input[type=number]::-webkit-inner-spin-button,
+        input[type=number]::-webkit-outer-spin-button {
+          -webkit-appearance: none;
+          margin: 0;
         }
         input[type=number] {
           -moz-appearance: textfield;
         }
-        .scrollbar-hide::-webkit-scrollbar {
-            display: none;
-        }
-        .scrollbar-hide {
-            -ms-overflow-style: none;
-            scrollbar-width: none;
-        }
       `}</style>
 
       <div className="relative z-10 w-full max-w-4xl mx-auto px-4 py-8 md:py-10">
-        
-        <div className="flex justify-between items-center w-full animate-fade-up mb-8 text-center" style={{ animationDelay: '100ms' }}>
-          <h1 className="text-2xl md:text-5xl font-black tracking-tight text-[#1e1e1e] mb-2">
-            Mi Prode
+        {/* Selector de competencia */}
+        <div className="flex items-center justify-center gap-2 mb-6 animate-fade-up" style={{ animationDelay: '50ms' }}>
+          <div className="inline-flex p-1 rounded-full bg-white/60 backdrop-blur-sm border border-white shadow-xs">
+            {COMPETITIONS.map((item) => {
+              const activeTab = competition === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setCompetition(item.id)}
+                  className={`px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
+                    activeTab
+                      ? 'bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white shadow-xs'
+                      : 'text-[#1e1e1e] hover:bg-white/70'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="flex justify-between items-center w-full animate-fade-up mb-8" style={{ animationDelay: '100ms' }}>
+          <h1 className="text-2xl md:text-5xl font-black tracking-tight text-[#1e1e1e]">
+            Mi Prode · {competition === 'liga' ? 'Liga' : 'Futsal'}
           </h1>
 
-        <div className=" bottom-0 left-0 p-4  z-50 flex justify-center">
           <button
             onClick={handleSave}
             disabled={saving}
-            className={` border border-white text-white bg-linear-to-l from-[#2980FF] to-[#043AB7] rounded-full py-2 px-3 md:py-3 md:px-6 font-medium uppercase tracking-widest text-sm md:text-md transition-all
-              ${saving ? 'opacity-50 cursor-not-allowed' : 'hover:bg-[#1e1e1e] hover:-translate-y-1'}`}
+            className={`border border-white text-white bg-linear-to-l from-[#2980FF] to-[#043AB7] rounded-full py-2 px-4 md:py-3 md:px-6 font-medium uppercase tracking-widest text-xs md:text-sm cursor-pointer transition-all ${
+              saving ? 'opacity-50 cursor-not-allowed' : 'hover:bg-[#1e1e1e] hover:-translate-y-0.5'
+            }`}
           >
             {saving ? 'Guardando...' : 'Guardar Pronósticos'}
           </button>
-        </div>
         </div>
 
         {error && (
@@ -391,19 +430,19 @@ try {
 
         {!selectedTeamId && availableInstances.length > 0 && (
           <div className="animate-fade-up flex justify-center items-center gap-4 md:gap-8 mb-8" style={{ animationDelay: '200ms' }}>
-            <button 
+            <button
               onClick={handlePrevInstance}
               disabled={currentInstance === availableInstances[0]}
               className="px-4 py-2 md:px-6 md:py-3 text-sm md:text-base text-[#1e1e1e] font-bold tracking-wide hover:opacity-70 cursor-pointer disabled:opacity-20 disabled:cursor-not-allowed transition-all duration-300"
             >
               Anterior
             </button>
-            
-            <span className="font-black text-lg md:text-2xl text-[#1e1e1e] min-w-[120px] text-center border-b-2 border-[#1e1e1e] pb-1 uppercase tracking-wider">
+
+            <span className="font-black text-lg md:text-2xl text-[#1e1e1e] min-w-[140px] text-center border-b-2 border-[#1e1e1e] pb-1 uppercase tracking-wider">
               {typeof currentInstance === 'number' ? `Fecha ${currentInstance}` : currentInstance}
             </span>
-            
-            <button 
+
+            <button
               onClick={handleNextInstance}
               disabled={currentInstance === availableInstances[availableInstances.length - 1]}
               className="px-4 py-2 md:px-6 md:py-3 text-sm md:text-base text-[#1e1e1e] font-bold tracking-wide hover:opacity-70 cursor-pointer disabled:opacity-20 disabled:cursor-not-allowed transition-all duration-300"
@@ -415,148 +454,40 @@ try {
 
         <div className="flex flex-col gap-4 mb-8">
           {matchesToShow.length === 0 ? (
-            <p className="text-center text-gray-500 font-medium py-10 animate-fade-up" style={{ animationDelay: '300ms' }}>No hay partidos cargados para mostrar.</p>
+            <p className="text-center text-gray-500 font-medium py-10 animate-fade-up" style={{ animationDelay: '300ms' }}>
+              {competition === 'futsal'
+                ? 'Todavía no hay partidos de futsal cargados para esta instancia.'
+                : 'No hay partidos cargados para mostrar.'}
+            </p>
           ) : (
             matchesToShow.map((match, idx) => {
               const isLocked = new Date(match.kickoff) <= new Date()
               const pred = predictions[match.id] || { home_goals: '', away_goals: '' }
-              
+
               let earnedPoints = null
               if (match.status === 'finished' && match.home_goals !== null && match.away_goals !== null && pred.id) {
-                 earnedPoints = calculateProdePoints(
-                   parseInt(pred.home_goals), 
-                   parseInt(pred.away_goals), 
-                   match.home_goals, 
-                   match.away_goals
-                 )
+                earnedPoints = calculateProdePoints(
+                  parseInt(pred.home_goals, 10),
+                  parseInt(pred.away_goals, 10),
+                  match.home_goals,
+                  match.away_goals
+                )
               }
 
               return (
-                <PredictionCard 
+                <PredictionCard
                   key={match.id}
                   match={match}
                   prediction={pred}
                   isLocked={isLocked}
                   earnedPoints={earnedPoints}
                   onChange={(team, value) => handlePredictionChange(match.id, team, value)}
-                  delay={300 + (idx * 100)}
+                  delay={300 + idx * 100}
                 />
               )
             })
           )}
         </div>
-      </div>
-    </div>
-  )
-}
-
-interface PredictionCardProps {
-  match: MatchWithTeams
-  prediction: PredictionState
-  isLocked: boolean
-  earnedPoints: number | null
-  onChange: (team: 'home' | 'away', value: string) => void
-  delay: number
-}
-
-function PredictionCard({ match, prediction, isLocked, earnedPoints, onChange, delay }: PredictionCardProps) {
-  const matchDate = new Date(match.kickoff)
-  const dayMonth = matchDate.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
-  const time = matchDate.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
-
-  return (
-    <div 
-      className="animate-fade-up h-28 md:h-32 flex items-center relative overflow-hidden group shadow-xs bg-white/20" 
-      style={{ animationDelay: `${delay}ms` }}
-    >
-      <div className="absolute inset-0 z-0 bg-white/10 backdrop-blur-sm border border-white transition-colors group-hover:bg-white/60" />
-
-      <div className="absolute left-0 top-0 bottom-0 w-2 bg-[#043AB7] z-30" />
-      <div className="absolute right-0 top-0 bottom-0 w-2 bg-[#043AB7] z-30" />
-
-      <div className="flex items-center flex-1 justify-start h-full relative z-10 pl-4 md:pl-15">
-        {match.home_team?.badge_svg && (
-          <img
-            src={`/assets/escudos_monocromaticos/${match.home_team.badge_svg}`}
-            alt=""
-            className="absolute top-1/2 left-0 w-24 h-24 md:w-32 md:h-32 object-contain pointer-events-none opacity-5 -translate-y-1/2"
-          />
-        )}
-        <span className="font-extrabold text-xs md:text-2xl tracking-tight uppercase text-gray-900 z-20 leading-tight">
-          {match.home_team?.short_name || 'TBD'}
-        </span>
-      </div>
-
-      <div className="flex flex-col items-center justify-center relative z-20 h-full w-36 md:w-48 flex-shrink-0 pt-2">
-        {match.round_name && (
-            <span className="text-[10px] md:text-[11px] font-black uppercase text-[#043AB7] mb-0.5 text-center leading-tight">
-                {match.round_name} {match.leg === 1 ? '(Ida)' : match.leg === 2 ? '(Vuelta)' : ''}
-            </span>
-        )}
-        <span className="text-[9px] md:text-[10px] font-bold uppercase text-gray-500 mb-1">
-          {match.round_name ? '' : `Fecha ${match.fase} - `} {dayMonth} - {time}
-        </span>
-        
-        <div className="flex items-center justify-center gap-2 mb-2">
-          <input 
-            type="number"
-            min="0"
-            max="99"
-            value={prediction.home_goals}
-            onChange={(e) => onChange('home', e.target.value)}
-            disabled={isLocked}
-            className={`w-10 h-10 md:w-12 md:h-12 text-center text-xl md:text-2xl font-black bg-white/70 border-2 border-gray-300 shadow-inner focus:outline-hidden focus:border-[#043AB7] focus:bg-white transition-all
-              ${isLocked ? 'text-gray-500 bg-gray-100/50 border-gray-200 cursor-not-allowed' : 'text-[#1e1e1e]'}`}
-            placeholder="-"
-          />
-          <span className="font-light text-gray-400">-</span>
-          <input 
-            type="number"
-            min="0"
-            max="99"
-            value={prediction.away_goals}
-            onChange={(e) => onChange('away', e.target.value)}
-            disabled={isLocked}
-            className={`w-10 h-10 md:w-12 md:h-12 text-center text-xl md:text-2xl font-black bg-white/70 border-2 border-gray-300 shadow-inner focus:outline-hidden focus:border-[#043AB7] focus:bg-white transition-all
-              ${isLocked ? 'text-gray-500 bg-gray-100/50 border-gray-200 cursor-not-allowed' : 'text-[#1e1e1e]'}`}
-            placeholder="-"
-          />
-        </div>
-
-        <div className="flex flex-col items-center justify-center w-full">
-          {match.status === 'finished' && match.home_goals !== null && (
-            <span className="text-[9px] md:text-[10px] font-bold text-[#043AB7] bg-white/80 px-2 py-0.5 rounded shadow-xs mb-1 border border-gray-200 uppercase tracking-wider">
-              Real: {match.home_goals} - {match.away_goals}
-            </span>
-          )}
-
-          <div className="flex justify-center">
-            {isLocked && earnedPoints === null && match.status !== 'finished' && (
-               <span className="bg-gray-800 text-white text-md px-2 py-0.5 uppercase font-medium tracking-wider shadow-sm">Cerrado</span>
-            )}
-            {earnedPoints !== null && (
-               <span className={`text-[9px] md:text-[10px] px-2 py-0.5 uppercase font-bold tracking-wider ${
-                 earnedPoints === 3 ? 'text-green-500' : 
-                 earnedPoints === 1 ? 'text-[#1e1e1e]' : 'text-red-500'
-               }`}>
-                 {earnedPoints} {earnedPoints === 1 ? 'Punto' : 'Puntos'}
-               </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="flex items-center flex-1 justify-end h-full relative z-10 pr-4 md:pr-15">
-        <span className="font-extrabold text-xs md:text-2xl tracking-tight uppercase text-gray-900 z-20 text-right leading-tight">
-          {match.away_team?.short_name || 'TBD'}
-        </span>
-        {match.away_team?.badge_svg && (
-          <img
-            src={`/assets/escudos_monocromaticos/${match.away_team.badge_svg}`}
-            alt=""
-            className="absolute top-1/2 right-0 w-24 h-24 md:w-32 md:h-32 object-contain pointer-events-none opacity-5 -translate-y-1/2"
-          />
-        )}
       </div>
     </div>
   )
