@@ -69,7 +69,7 @@ export default function MiProdeView() {
   const [error, setError] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
 
-  const videoRef = useRef<HTMLVideoElement null |>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
 
   const loadData = useCallback(async (comp: Competition) => {
     setLoading(true)
@@ -467,7 +467,14 @@ export default function MiProdeView() {
               }
 
               return (
-                <PredictionCard competition="{competition}" earnedPoints="{earnedPoints}" isLocked="{isLocked}" key="{match.id}" match="{match}" onChange="{(team," prediction="{pred}"> handlePredictionChange(match.id, team, value)}
+                <PredictionCard
+                  key={match.id}
+                  match={match}
+                  competition={competition}
+                  prediction={pred}
+                  isLocked={isLocked}
+                  earnedPoints={earnedPoints}
+                  onChange={(team, value) => handlePredictionChange(match.id, team, value)}
                   delay={300 + idx * 100}
                 />
               )
