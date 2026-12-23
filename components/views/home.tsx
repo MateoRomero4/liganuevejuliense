@@ -716,7 +716,7 @@ export default function HomeView() {
           </section>
         </div>
 
-        {activeTeam && (
+        {activeTeam && competition === 'liga' && (
           <section className="mt-8 md:mt-10 w-full">
             <div className="relative w-full h-48 md:h-64 overflow-hidden border border-white bg-white">
               <div
