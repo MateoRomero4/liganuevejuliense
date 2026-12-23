@@ -418,6 +418,25 @@ export default function HomeView() {
   }, [teams.length])
 
   const topTeams = standings.slice(0, 6)
+
+const futsalZoneStandings = (() => {
+  if (competition !== 'futsal') return []
+
+  const grouped = new Map<string, TeamStanding[]>()
+  standings.forEach((team) => {
+    const zone = team.zone_code || 'Sin zona'
+    const list = grouped.get(zone) || []
+    list.push(team)
+    grouped.set(zone, list)
+  })
+
+  return Array.from(grouped.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([zone, list]) => ({
+      zone,
+      teams: list.slice(0, 2),
+    }))
+})()
   const activeTeam = teams[activeTeamIndex] || null
 
   useEffect(() => {
@@ -651,67 +670,144 @@ export default function HomeView() {
               </Link>
             </div>
             <Link href="/?tab=league" className="block group">
-              <div className="animate-fade-up w-full border border-white overflow-hidden shadow-xs bg-white/40 backdrop-blur-sm transition-transform duration-300" style={{ animationDelay: '550ms' }}>
-                <table className="w-full text-left border-collapse whitespace-nowrap">
-                  <thead>
-                    <tr className="bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white text-[10px] md:text-xs uppercase tracking-wider font-bold">
-                      <th className="p-3 text-center border-b border-white">POS</th>
-                      <th className="p-3 border-b border-white">Equipo</th>
-                      <th className="p-3 text-center border-b border-white">PTS</th>
-                      <th className="p-3 text-center border-b border-white">PJ</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {topTeams.map((team, idx) => {
-                      const badge = getBadgePath(team.badge_svg, competition, 'mono')
-                      return (
-                        <tr
-                          key={team.id}
-                          className={`animate-fade-up border-b border-white transition-colors duration-200 ${
-                            idx % 2 !== 0 ? 'bg-gray-50/50' : 'bg-transparent'
-                          } hover:bg-gray-200/40`}
-                          style={{ animationDelay: `${650 + idx * 100}ms` }}
-                        >
-                          <td className="p-3 text-center font-bold text-black/90 text-sm md:text-base">{idx + 1}</td>
-                          <td className="p-3 font-semibold text-black/90 text-sm md:text-base">
-                            <div className="flex items-center gap-3">
-                              {badge ? (
-                                <img
-                                  src={badge}
-                                  alt={team.name}
-                                  onError={(e) => {
-                                    const fallback = getBadgePath(team.badge_svg, competition, 'color')
-                                    if (fallback && e.currentTarget.src !== window.location.origin + fallback) {
-                                      e.currentTarget.src = fallback
-                                    }
-                                  }}
-                                  className={`w-6 h-6 md:w-8 md:h-8 object-contain opacity-80 ${
-                                    competition === 'futsal' ? 'grayscale' : ''
-                                  }`}
-                                />
-                              ) : (
-                                <div className="w-6 h-6 md:w-8 md:h-8 flex items-center justify-center text-black/90 border border-black/90 rounded-full">
-                                  <ShieldIcon />
-                                </div>
-                              )}
-                              <span className="truncate">{team.name}</span>
-                            </div>
-                          </td>
-                          <td className="p-3 text-center font-bold text-gray-900 text-sm md:text-base">{team.pts}</td>
-                          <td className="p-3 text-center text-black/90 font-medium text-sm md:text-base">{team.pj}</td>
-                        </tr>
-                      )
-                    })}
-                    {topTeams.length === 0 && !loading && (
-                      <tr>
-                        <td colSpan={4} className="p-6 text-center text-black/60 font-medium text-sm">
-                          No hay equipos registrados aun.
-                        </td>
+              {competition === 'liga' ? (
+                <div
+                  className="animate-fade-up w-full border border-white overflow-hidden shadow-xs bg-white/40 backdrop-blur-sm transition-transform duration-300"
+                  style={{ animationDelay: '550ms' }}
+                >
+                  <table className="w-full text-left border-collapse whitespace-nowrap">
+                    <thead>
+                      <tr className="bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white text-[10px] md:text-xs uppercase tracking-wider font-bold">
+                        <th className="p-3 text-center border-b border-white">POS</th>
+                        <th className="p-3 border-b border-white">Equipo</th>
+                        <th className="p-3 text-center border-b border-white">PTS</th>
+                        <th className="p-3 text-center border-b border-white">PJ</th>
                       </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {topTeams.map((team, idx) => {
+                        const badge = getBadgePath(team.badge_svg, competition, 'mono')
+                        return (
+                          <tr
+                            key={team.id}
+                            className={`animate-fade-up border-b border-white transition-colors duration-200 ${
+                              idx % 2 !== 0 ? 'bg-gray-50/50' : 'bg-transparent'
+                            } hover:bg-gray-200/40`}
+                            style={{ animationDelay: `${650 + idx * 100}ms` }}
+                          >
+                            <td className="p-3 text-center font-bold text-black/90 text-sm md:text-base">{idx + 1}</td>
+                            <td className="p-3 font-semibold text-black/90 text-sm md:text-base">
+                              <div className="flex items-center gap-3">
+                                {badge ? (
+                                  <img
+                                    src={badge}
+                                    alt={team.name}
+                                    onError={(e) => {
+                                      const fallback = getBadgePath(team.badge_svg, competition, 'color')
+                                      if (fallback && e.currentTarget.src !== window.location.origin + fallback) {
+                                        e.currentTarget.src = fallback
+                                      }
+                                    }}
+                                    className="w-6 h-6 md:w-8 md:h-8 object-contain opacity-80"
+                                  />
+                                ) : (
+                                  <div className="w-6 h-6 md:w-8 md:h-8 flex items-center justify-center text-black/90 border border-black/90 rounded-full">
+                                    <ShieldIcon />
+                                  </div>
+                                )}
+                                <span className="truncate">{team.name}</span>
+                              </div>
+                            </td>
+                            <td className="p-3 text-center font-bold text-gray-900 text-sm md:text-base">{team.pts}</td>
+                            <td className="p-3 text-center text-black/90 font-medium text-sm md:text-base">{team.pj}</td>
+                          </tr>
+                        )
+                      })}
+                      {topTeams.length === 0 && !loading && (
+                        <tr>
+                          <td colSpan={4} className="p-6 text-center text-black/60 font-medium text-sm">
+                            No hay equipos registrados aun.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div
+                  className="animate-fade-up grid grid-cols-1 md:grid-cols-2 gap-4"
+                  style={{ animationDelay: '550ms' }}
+                >
+                  {futsalZoneStandings.map(({ zone, teams: zoneTop }) => (
+                    <div
+                      key={zone}
+                      className="w-full border border-white overflow-hidden shadow-xs bg-white/40 backdrop-blur-sm transition-transform duration-300"
+                    >
+                      <table className="w-full text-left border-collapse whitespace-nowrap">
+                        <thead>
+                          <tr className="bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white text-[10px] md:text-xs uppercase tracking-wider font-bold">
+                            <th className="p-2.5 text-center border-b border-white">POS</th>
+                            <th className="p-2.5 border-b border-white">Grupo {zone}</th>
+                            <th className="p-2.5 text-center border-b border-white">PTS</th>
+                            <th className="p-2.5 text-center border-b border-white">PJ</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {zoneTop.map((team, idx) => {
+                            const badge = getBadgePath(team.badge_svg, competition, 'mono')
+                            return (
+                              <tr
+                                key={team.id}
+                                className={`border-b border-white transition-colors duration-200 ${
+                                  idx % 2 !== 0 ? 'bg-gray-50/50' : 'bg-transparent'
+                                } hover:bg-gray-200/40`}
+                              >
+                                <td className="p-2.5 text-center font-bold text-black/90 text-sm">{idx + 1}</td>
+                                <td className="p-2.5 font-semibold text-black/90 text-sm">
+                                  <div className="flex items-center gap-2.5">
+                                    {badge ? (
+                                      <img
+                                        src={badge}
+                                        alt={team.name}
+                                        onError={(e) => {
+                                          const fallback = getBadgePath(team.badge_svg, competition, 'color')
+                                          if (fallback && e.currentTarget.src !== window.location.origin + fallback) {
+                                            e.currentTarget.src = fallback
+                                          }
+                                        }}
+                                        className="w-6 h-6 object-contain opacity-80 grayscale"
+                                      />
+                                    ) : (
+                                      <div className="w-6 h-6 flex items-center justify-center text-black/90 border border-black/90 rounded-full">
+                                        <ShieldIcon />
+                                      </div>
+                                    )}
+                                    <span className="truncate">{team.name}</span>
+                                  </div>
+                                </td>
+                                <td className="p-2.5 text-center font-bold text-gray-900 text-sm">{team.pts}</td>
+                                <td className="p-2.5 text-center text-black/90 font-medium text-sm">{team.pj}</td>
+                              </tr>
+                            )
+                          })}
+                          {zoneTop.length === 0 && (
+                            <tr>
+                              <td colSpan={4} className="p-4 text-center text-black/60 font-medium text-xs">
+                                Sin equipos en este grupo.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+                  {futsalZoneStandings.length === 0 && !loading && (
+                    <div className="md:col-span-2 border border-white bg-white/40 p-6 text-center text-black/60 font-medium text-sm">
+                      No hay equipos registrados aun.
+                    </div>
+                  )}
+                </div>
+              )}
             </Link>
           </section>
         </div>
