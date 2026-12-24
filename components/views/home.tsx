@@ -121,7 +121,7 @@ export default function HomeView() {
     try {
       const supabase = createClient()
       const minimumLoadTimePromise = new Promise((resolve) => setTimeout(resolve, 400))
-      const regularMaxFase = comp === 'futsal' ? 4 : 10
+      const regularMaxFase = comp === 'futsal' ? 8 : 10
 
       const fetchMatchesPromise = supabase
         .from('matches')
