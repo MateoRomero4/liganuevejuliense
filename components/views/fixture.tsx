@@ -23,7 +23,7 @@ function getBadgeSrc(badge: string | null | undefined, competition: Competition)
   if (badge.startsWith('/')) return badge
   if (competition === 'futsal') {
     const file = badge.endsWith('.png') || badge.endsWith('.svg') ? badge : `${badge}.png`
-    return `/assets/futsal/${file}`
+    return `/assets/futsal/escudos_color/${file}`
   }
   return `/assets/escudos_color/${badge}`
 }
