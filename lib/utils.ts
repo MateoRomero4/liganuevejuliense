@@ -23,7 +23,7 @@ export function getTeamBadgeUrl(
 
   if (competition === 'futsal') {
     const cleanFile = badge.endsWith('.png') || badge.endsWith('.svg') ? badge : `${badge}.png`;
-    return `/assets/escudos_futsal/${cleanFile}`;
+    return `/assets/futsal/escudos_monocromaticos/${cleanFile}`;
   }
 
   return `/assets/escudos_monocromaticos/${badge}`;
