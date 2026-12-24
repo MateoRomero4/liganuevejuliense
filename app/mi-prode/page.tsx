@@ -107,8 +107,8 @@ export default function MiProdeView() {
       const isMatchComplete = (m: MatchWithTeams) =>
         m.status === 'finished' && m.home_goals !== null && m.away_goals !== null
 
-      const maxRegularFase = comp === 'futsal' ? 4 : 11
-      const playoffStartFase = comp === 'futsal' ? 5 : 12
+      const maxRegularFase = comp === 'futsal' ? 7 : 11
+      const playoffStartFase = comp === 'futsal' ? 8 : 12
 
       const regComplete =
         fetchedMatches.filter((m) => m.fase >= 1 && m.fase <= maxRegularFase).length > 0 &&
