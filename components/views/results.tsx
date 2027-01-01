@@ -3,9 +3,13 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/database.types'
-import { getTeamBadgeUrl } from '@/lib/utils'
-
-type Competition = 'liga' | 'futsal'
+import {
+  type Competition,
+  COMPETITION_CHANGE_EVENT,
+  getStoredCompetition,
+  getTeamBadgeUrl,
+  setStoredCompetition,
+} from '@/lib/utils'
 
 type Team = Database['public']['Tables']['teams']['Row']
 type Match = Database['public']['Tables']['matches']['Row']
@@ -25,10 +29,11 @@ interface TournamentStats {
 const COMPETITIONS: { id: Competition; label: string }[] = [
   { id: 'liga', label: 'Liga' },
   { id: 'futsal', label: 'Futsal' },
+  { id: 'futsal_femenino', label: 'Futsal Fem.' },
 ]
 
 export default function ResultsView() {
-  const [competition, setCompetition] = useState<Competition>('liga')
+  const [competition, setCompetition] = useState<Competition>(() => getStoredCompetition('liga'))
   const [results, setResults] = useState<MatchWithTeams[]>([])
   const [stats, setStats] = useState<TournamentStats | null>(null)
 
@@ -43,6 +48,23 @@ export default function ResultsView() {
 
   const [activeResultIndex, setActiveResultIndex] = useState<number>(0)
   const videoRef = useRef<HTMLVideoElement>(null)
+
+  const handleSelectCompetition = (next: Competition) => {
+    setCompetition(next)
+    setStoredCompetition(next)
+  }
+
+  useEffect(() => {
+    const syncCompetition = () => {
+      setCompetition(getStoredCompetition('liga'))
+    }
+    window.addEventListener(COMPETITION_CHANGE_EVENT, syncCompetition)
+    window.addEventListener('storage', syncCompetition)
+    return () => {
+      window.removeEventListener(COMPETITION_CHANGE_EVENT, syncCompetition)
+      window.removeEventListener('storage', syncCompetition)
+    }
+  }, [])
 
   const loadResults = useCallback(async (comp: Competition) => {
     setLoading(true)
@@ -178,8 +200,10 @@ export default function ResultsView() {
     return <div className="p-8 text-center text-red-500 font-medium">{error}</div>
   }
 
-  const biggestHomeBadge = stats?.biggestWin ? getTeamBadgeUrl(stats.biggestWin.home_team?.badge_svg, competition) : null
-  const biggestAwayBadge = stats?.biggestWin ? getTeamBadgeUrl(stats.biggestWin.away_team?.badge_svg, competition) : null
+  const biggestHomeBadge = stats?.biggestWin ? getTeamBadgeUrl(stats.biggestWin.home_team?.badge_svg, competition, 'color') : null
+  const biggestAwayBadge = stats?.biggestWin ? getTeamBadgeUrl(stats.biggestWin.away_team?.badge_svg, competition, 'color') : null
+  const competitionLabel =
+    competition === 'liga' ? 'Liga' : competition === 'futsal' ? 'Futsal' : 'Futsal Femenino'
 
   return (
     <div className="relative w-full min-h-screen py-5 overflow-hidden">
@@ -195,7 +219,7 @@ export default function ResultsView() {
       `}</style>
 
       <div className="relative z-10 w-full max-w-6xl mx-auto py-5">
-        {/* Solapa Liga / Futsal */}
+        {/* Solapa Liga / Futsal / Futsal Femenino */}
         <div className="flex justify-center mb-6 animate-fade-up" style={{ animationDelay: '30ms' }}>
           <div className="inline-flex p-1 rounded-full bg-white/60 backdrop-blur-sm border border-white shadow-xs">
             {COMPETITIONS.map((item) => {
@@ -204,8 +228,8 @@ export default function ResultsView() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setCompetition(item.id)}
-                  className={`px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
+                  onClick={() => handleSelectCompetition(item.id)}
+                  className={`px-4 md:px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
                     active
                       ? 'bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white shadow-xs'
                       : 'text-[#1e1e1e] hover:bg-white/70'
@@ -222,7 +246,7 @@ export default function ResultsView() {
           <div className="w-full">
             <div className="animate-fade-up mb-6 flex flex-col items-center justify-center" style={{ animationDelay: '100ms' }}>
               <h2 className="text-3xl md:text-5xl font-bold text-[#1e1e1e] tracking-tight text-center">
-                Últimos Resultados · {competition === 'liga' ? 'Liga' : 'Futsal'}
+                Últimos Resultados · {competitionLabel}
               </h2>
             </div>
 
@@ -337,8 +361,8 @@ function ResultCard({
   const awayColor1 = match.away_team?.colors?.[0] ?? '#1f2937'
   const awayColor2 = match.away_team?.colors?.[1] ?? awayColor1
 
-  const homeBadge = getTeamBadgeUrl(match.home_team?.badge_svg, competition)
-  const awayBadge = getTeamBadgeUrl(match.away_team?.badge_svg, competition)
+  const homeBadge = getTeamBadgeUrl(match.home_team?.badge_svg, competition, 'color')
+  const awayBadge = getTeamBadgeUrl(match.away_team?.badge_svg, competition, 'color')
 
   return (
     <div
