@@ -23,20 +23,33 @@ export const LEGACY_ZOCALOS_VIDEOS = [
   "/assets/zocalos/TELEMEDICINA_ZÓCALO.mp4",
 ];
 
+export const NUEVO_ZOCALO = [
+  "/assets/zocalos/locos.png",
+];
+
 // Zócalo fijo activo (cambiá este string por el que quieras fijar).
-const ACTIVE_ZOCALO_VIDEO = LEGACY_ZOCALOS_VIDEOS[0];
+const ACTIVE_ZOCALO = NUEVO_ZOCALO[0];
+const isVideo = /\.(mp4|webm|ogg)(\?.*)?$/i.test(ACTIVE_ZOCALO);
 
 function ZocalosPlayer() {
   return (
     <div className="relative w-full h-24 mt-8 overflow-hidden bg-transparent flex items-center justify-center">
-      <video
-        src={ACTIVE_ZOCALO_VIDEO}
-        autoPlay
-        muted
-        loop
-        playsInline
-        className="absolute inset-0 w-full h-full object-contain"
-      />
+      {isVideo ? (
+        <video
+          src={ACTIVE_ZOCALO}
+          autoPlay
+          muted
+          loop
+          playsInline
+          className="absolute inset-0 w-full h-full object-contain"
+        />
+      ) : (
+        <img
+          src={ACTIVE_ZOCALO}
+          alt="Zócalo"
+          className="absolute inset-0 w-full h-full object-contain"
+        />
+      )}
     </div>
   );
 }
