@@ -4,9 +4,14 @@ import { useEffect, useState, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/database.types'
 import Link from 'next/link'
-import { calculateProdePoints } from '@/lib/utils'
-
-type Competition = 'liga' | 'futsal'
+import {
+  type Competition,
+  COMPETITION_CHANGE_EVENT,
+  calculateProdePoints,
+  getProdeCompetitions,
+  getStoredCompetition,
+  setStoredCompetition,
+} from '@/lib/utils'
 
 type Team = Database['public']['Tables']['teams']['Row']
 type Match = Database['public']['Tables']['matches']['Row']
@@ -37,6 +42,7 @@ type UserStanding = {
 const COMPETITIONS: { id: Competition; label: string }[] = [
   { id: 'liga', label: 'Liga' },
   { id: 'futsal', label: 'Futsal' },
+  { id: 'futsal_femenino', label: 'Futsal Fem.' },
 ]
 
 function getBadgePath(
@@ -47,7 +53,7 @@ function getBadgePath(
   if (!badge) return null
   if (badge.startsWith('/')) return badge
 
-  if (competition === 'futsal') {
+  if (competition !== 'liga') {
     const file = badge.endsWith('.png') || badge.endsWith('.svg') ? badge : `${badge}.png`
     return variant === 'mono'
       ? `/assets/futsal/escudos_monocromaticos/${file}`
@@ -60,7 +66,7 @@ function getBadgePath(
 }
 
 export default function HomeView() {
-  const [competition, setCompetition] = useState<Competition>('liga')
+  const [competition, setCompetition] = useState<Competition>(() => getStoredCompetition('liga'))
 
   const [matches, setMatches] = useState<MatchWithTeams[]>([])
   const [standings, setStandings] = useState<TeamStanding[]>([])
@@ -93,6 +99,23 @@ export default function HomeView() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
 
+  const handleSelectCompetition = (next: Competition) => {
+    setCompetition(next)
+    setStoredCompetition(next)
+  }
+
+  useEffect(() => {
+    const syncCompetition = () => {
+      setCompetition(getStoredCompetition('liga'))
+    }
+    window.addEventListener(COMPETITION_CHANGE_EVENT, syncCompetition)
+    window.addEventListener('storage', syncCompetition)
+    return () => {
+      window.removeEventListener(COMPETITION_CHANGE_EVENT, syncCompetition)
+      window.removeEventListener('storage', syncCompetition)
+    }
+  }, [])
+
   useEffect(() => {
     const supabase = createClient()
 
@@ -121,7 +144,7 @@ export default function HomeView() {
     try {
       const supabase = createClient()
       const minimumLoadTimePromise = new Promise((resolve) => setTimeout(resolve, 400))
-      const regularMaxFase = comp === 'futsal' ? 8 : 10
+      const regularMaxFase = comp === 'liga' ? 12 : 8
 
       const fetchMatchesPromise = supabase
         .from('matches')
@@ -290,8 +313,9 @@ export default function HomeView() {
         return
       }
 
+      const prodeComps = getProdeCompetitions(comp)
       const [matchesRes, profilesRes] = await Promise.all([
-        supabase.from('matches').select('id, home_goals, away_goals').eq('competition', 'futsal'),
+        supabase.from('matches').select('id, home_goals, away_goals').in('competition', prodeComps),
         supabase.from('profiles').select('id, display_name, email'),
       ])
 
@@ -417,26 +441,28 @@ export default function HomeView() {
     return () => clearInterval(interval)
   }, [teams.length])
 
+  const isFutsalLike = competition !== 'liga'
   const topTeams = standings.slice(0, 6)
 
-const futsalZoneStandings = (() => {
-  if (competition !== 'futsal') return []
+  const futsalZoneStandings = (() => {
+    if (!isFutsalLike) return []
 
-  const grouped = new Map<string, TeamStanding[]>()
-  standings.forEach((team) => {
-    const zone = team.zone_code || 'Sin zona'
-    const list = grouped.get(zone) || []
-    list.push(team)
-    grouped.set(zone, list)
-  })
+    const grouped = new Map<string, TeamStanding[]>()
+    standings.forEach((team) => {
+      const zone = team.zone_code || (competition === 'futsal_femenino' ? 'General' : 'Sin zona')
+      const list = grouped.get(zone) || []
+      list.push(team)
+      grouped.set(zone, list)
+    })
 
-  return Array.from(grouped.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([zone, list]) => ({
-      zone,
-      teams: list.slice(0, 2),
-    }))
-})()
+    return Array.from(grouped.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([zone, list]) => ({
+        zone,
+        teams: list.slice(0, competition === 'futsal_femenino' ? 6 : 2),
+      }))
+  })()
+
   const activeTeam = teams[activeTeamIndex] || null
 
   useEffect(() => {
@@ -502,7 +528,7 @@ const futsalZoneStandings = (() => {
       `}</style>
 
       <div className="relative z-10 w-full max-w-6xl mx-auto px-4 md:px-6 py-8 md:py-10">
-        {/* Solapa Liga / Futsal */}
+        {/* Solapa Liga / Futsal / Futsal Femenino */}
         <div className="flex justify-center mb-6 animate-fade-up" style={{ animationDelay: '30ms' }}>
           <div className="inline-flex p-1 rounded-full bg-white/60 backdrop-blur-sm border border-white shadow-xs">
             {COMPETITIONS.map((item) => {
@@ -511,8 +537,8 @@ const futsalZoneStandings = (() => {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setCompetition(item.id)}
-                  className={`px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
+                  onClick={() => handleSelectCompetition(item.id)}
+                  className={`px-4 md:px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
                     active
                       ? 'bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white shadow-xs'
                       : 'text-[#1e1e1e] hover:bg-white/70'
@@ -670,7 +696,7 @@ const futsalZoneStandings = (() => {
               </Link>
             </div>
             <Link href="/?tab=league" className="block group">
-              {competition === 'liga' ? (
+              {!isFutsalLike ? (
                 <div
                   className="animate-fade-up w-full border border-white overflow-hidden shadow-xs bg-white/40 backdrop-blur-sm transition-transform duration-300"
                   style={{ animationDelay: '550ms' }}
@@ -735,7 +761,9 @@ const futsalZoneStandings = (() => {
                 </div>
               ) : (
                 <div
-                  className="animate-fade-up grid grid-cols-1 md:grid-cols-2 gap-4"
+                  className={`animate-fade-up grid grid-cols-1 ${
+                    futsalZoneStandings.length > 1 ? 'md:grid-cols-2' : ''
+                  } gap-4`}
                   style={{ animationDelay: '550ms' }}
                 >
                   {futsalZoneStandings.map(({ zone, teams: zoneTop }) => (
@@ -747,7 +775,9 @@ const futsalZoneStandings = (() => {
                         <thead>
                           <tr className="bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white text-[10px] md:text-xs uppercase tracking-wider font-bold">
                             <th className="p-2.5 text-center border-b border-white">POS</th>
-                            <th className="p-2.5 border-b border-white">Grupo {zone}</th>
+                            <th className="p-2.5 border-b border-white">
+                              {zone === 'General' ? 'Tabla General' : `Grupo ${zone}`}
+                            </th>
                             <th className="p-2.5 text-center border-b border-white">PTS</th>
                             <th className="p-2.5 text-center border-b border-white">PJ</th>
                           </tr>
@@ -1048,13 +1078,13 @@ function MatchCard({
             src={homeBadge}
             alt="Escudo Local"
             className={`absolute top-1/2 left-0 w-32 h-32 md:w-48 md:h-48 object-contain pointer-events-none opacity-20 -translate-y-1/2 ${
-              competition === 'futsal' ? 'grayscale' : ''
+              competition !== 'liga' ? 'grayscale' : ''
             }`}
           />
         )}
         <div className="flex justify-center items-center w-full px-2 md:px-6 relative z-20">
           <span className="font-extrabold text-sm md:text-2xl tracking-tight uppercase text-center text-gray-900">
-            {match.home_team?.short_name || 'TBD'}
+            {match.home_team?.short_name || match.home_seed || 'TBD'}
           </span>
         </div>
       </div>
@@ -1081,7 +1111,7 @@ function MatchCard({
       <div className="flex items-center flex-1 justify-end h-full relative z-10 pr-4">
         <div className="flex justify-center items-center w-full px-2 md:px-6 relative z-20">
           <span className="font-extrabold text-sm md:text-2xl tracking-tight uppercase text-center text-gray-900">
-            {match.away_team?.short_name || 'TBD'}
+            {match.away_team?.short_name || match.away_seed || 'TBD'}
           </span>
         </div>
 
@@ -1090,7 +1120,7 @@ function MatchCard({
             src={awayBadge}
             alt="Escudo Visitante"
             className={`absolute top-1/2 right-0 w-32 h-32 md:w-48 md:h-48 object-contain pointer-events-none opacity-20 translate-y-[-50%] ${
-              competition === 'futsal' ? 'grayscale' : ''
+              competition !== 'liga' ? 'grayscale' : ''
             }`}
           />
         )}
