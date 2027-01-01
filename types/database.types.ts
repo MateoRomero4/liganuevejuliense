@@ -1,4 +1,4 @@
-export type Competition = 'liga' | 'futsal';
+export type Competition = 'liga' | 'futsal' | 'futsal_femenino';
 
 export type Database = {
   public: {
