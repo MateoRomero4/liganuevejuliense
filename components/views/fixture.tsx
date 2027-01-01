@@ -3,8 +3,13 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/database.types'
-
-type Competition = 'liga' | 'futsal'
+import {
+  type Competition,
+  COMPETITION_CHANGE_EVENT,
+  getStoredCompetition,
+  getTeamBadgeUrl,
+  setStoredCompetition,
+} from '@/lib/utils'
 
 type Team = Database['public']['Tables']['teams']['Row']
 
@@ -16,20 +21,11 @@ type MatchWithTeams = Database['public']['Tables']['matches']['Row'] & {
 const COMPETITIONS: { id: Competition; label: string }[] = [
   { id: 'liga', label: 'Liga' },
   { id: 'futsal', label: 'Futsal' },
+  { id: 'futsal_femenino', label: 'Futsal Fem.' },
 ]
 
-function getBadgeSrc(badge: string | null | undefined, competition: Competition): string | null {
-  if (!badge) return null
-  if (badge.startsWith('/')) return badge
-  if (competition === 'futsal') {
-    const file = badge.endsWith('.png') || badge.endsWith('.svg') ? badge : `${badge}.png`
-    return `/assets/futsal/escudos_color/${file}`
-  }
-  return `/assets/escudos_color/${badge}`
-}
-
 export default function FixtureView() {
-  const [competition, setCompetition] = useState<Competition>('liga')
+  const [competition, setCompetition] = useState<Competition>(() => getStoredCompetition('liga'))
   const [matches, setMatches] = useState<MatchWithTeams[]>([])
   const [loading, setLoading] = useState(true)
   const [isFadingOut, setIsFadingOut] = useState(false)
@@ -43,6 +39,23 @@ export default function FixtureView() {
   const [activeCardIndex, setActiveCardIndex] = useState<number>(0)
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
+
+  const handleSelectCompetition = (next: Competition) => {
+    setCompetition(next)
+    setStoredCompetition(next)
+  }
+
+  useEffect(() => {
+    const syncCompetition = () => {
+      setCompetition(getStoredCompetition('liga'))
+    }
+    window.addEventListener(COMPETITION_CHANGE_EVENT, syncCompetition)
+    window.addEventListener('storage', syncCompetition)
+    return () => {
+      window.removeEventListener(COMPETITION_CHANGE_EVENT, syncCompetition)
+      window.removeEventListener('storage', syncCompetition)
+    }
+  }, [])
 
   const loadFixture = useCallback(async (comp: Competition) => {
     setLoading(true)
@@ -125,13 +138,15 @@ export default function FixtureView() {
     )
   ).sort()
 
+  const isFutsalLike = competition !== 'liga'
+
   const matchesToShow = matches.filter((m) => {
     if (selectedTeamId) {
       return m.home_team?.id === selectedTeamId || m.away_team?.id === selectedTeamId
     }
     const matchesFase = m.fase === currentFase
     if (!matchesFase) return false
-    if (competition === 'futsal' && selectedZone !== 'ALL') {
+    if (isFutsalLike && selectedZone !== 'ALL') {
       const zone = m.zone_code || m.home_team?.zone_code || m.away_team?.zone_code
       return zone === selectedZone
     }
@@ -194,6 +209,13 @@ export default function FixtureView() {
     return <div className="p-8 text-center text-red-500 font-medium">{error}</div>
   }
 
+  const emptyMessage =
+    competition === 'futsal'
+      ? 'Todavia no hay partidos de futsal cargados para este filtro.'
+      : competition === 'futsal_femenino'
+        ? 'Todavia no hay partidos de futsal femenino cargados para este filtro.'
+        : 'No hay partidos para mostrar.'
+
   return (
     <div className="relative w-full min-h-screen overflow-hidden">
       <style>{`
@@ -215,7 +237,7 @@ export default function FixtureView() {
       `}</style>
 
       <div className="relative z-10 w-full max-w-5xl mx-auto py-5">
-        {/* Solapa Liga / Futsal */}
+        {/* Solapa Liga / Futsal / Futsal Femenino */}
         <div className="flex justify-center mb-6 animate-fade-up" style={{ animationDelay: '20ms' }}>
           <div className="inline-flex p-1 rounded-full bg-white/60 backdrop-blur-sm border border-white shadow-xs">
             {COMPETITIONS.map((item) => {
@@ -224,8 +246,8 @@ export default function FixtureView() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setCompetition(item.id)}
-                  className={`px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
+                  onClick={() => handleSelectCompetition(item.id)}
+                  className={`px-4 md:px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
                     active
                       ? 'bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white shadow-xs'
                       : 'text-[#1e1e1e] hover:bg-white/70'
@@ -246,13 +268,13 @@ export default function FixtureView() {
             <h2 className="text-3xl md:text-5xl font-bold text-[#1e1e1e] mb-6 tracking-tight text-center">
               {selectedTeamId
                 ? `Partidos de ${selectedTeam?.short_name || selectedTeam?.name}`
-                : competition === 'futsal'
+                : isFutsalLike
                   ? 'Fase de Zonas'
                   : 'Fase Regular'}
             </h2>
           </div>
 
-          {!selectedTeamId && competition === 'futsal' && availableZones.length > 0 && (
+          {!selectedTeamId && isFutsalLike && availableZones.length > 0 && (
             <div className="animate-fade-up flex flex-wrap justify-center gap-2 mb-4" style={{ animationDelay: '250ms' }}>
               <button
                 type="button"
@@ -309,9 +331,7 @@ export default function FixtureView() {
           <div>
             {matchesToShow.length === 0 ? (
               <p className="animate-fade-up text-gray-500 font-medium text-center py-10" style={{ animationDelay: '200ms' }}>
-                {competition === 'futsal'
-                  ? 'Todavia no hay partidos de futsal cargados para este filtro.'
-                  : 'No hay partidos para mostrar.'}
+                {emptyMessage}
               </p>
             ) : (
               matchesToShow.map((match, idx) => (
@@ -333,11 +353,11 @@ export default function FixtureView() {
               {uniqueTeams.map((team) => {
                 const isSelected = selectedTeamId === team.id
                 const imgSrc =
-                  competition === 'futsal'
-                    ? getBadgeSrc(team.badge_svg, 'futsal')
+                  isFutsalLike
+                    ? getTeamBadgeUrl(team.badge_svg, competition, 'color')
                     : isSelected
-                      ? `/assets/escudos_color/${team.badge_svg}`
-                      : `/assets/escudos_monocromaticos/${team.badge_svg}`
+                      ? getTeamBadgeUrl(team.badge_svg, 'liga', 'color')
+                      : getTeamBadgeUrl(team.badge_svg, 'liga', 'mono')
 
                 return (
                   <button
@@ -353,7 +373,7 @@ export default function FixtureView() {
                         src={imgSrc}
                         alt={team.name}
                         className={`w-full h-full object-contain transition-all duration-500 ${
-                          competition === 'futsal' && !isSelected ? 'grayscale opacity-75' : ''
+                          isFutsalLike && !isSelected ? 'grayscale opacity-75' : ''
                         }`}
                       />
                     )}
@@ -393,8 +413,8 @@ function MatchCard({
   const awayColor1 = match.away_team?.colors?.[0] ?? '#1f2937'
   const awayColor2 = match.away_team?.colors?.[1] ?? awayColor1
 
-  const homeBadge = getBadgeSrc(match.home_team?.badge_svg, competition)
-  const awayBadge = getBadgeSrc(match.away_team?.badge_svg, competition)
+  const homeBadge = getTeamBadgeUrl(match.home_team?.badge_svg, competition, 'color')
+  const awayBadge = getTeamBadgeUrl(match.away_team?.badge_svg, competition, 'color')
 
   const homeLabel = match.home_team?.short_name || match.home_seed || 'TBD'
   const awayLabel = match.away_team?.short_name || match.away_seed || 'TBD'
