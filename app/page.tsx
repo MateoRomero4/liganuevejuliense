@@ -2,7 +2,6 @@
 import React, { Suspense, useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import Image from "next/image";
 
 import HomeView from "@/components/views/home";
 import LeagueView from "@/components/views/league";
@@ -10,7 +9,8 @@ import FixtureView from "@/components/views/fixture";
 import ResultsView from "@/components/views/results";
 import ProdeView from "@/components/views/prode";
 
-const ZOCALOS_VIDEOS = [
+// Conservados sin borrar por si querés volver a rotarlos más adelante.
+export const LEGACY_ZOCALOS_VIDEOS = [
   "/assets/zocalos/ceres.zocalo.mp4",
   "/assets/zocalos/CEYS_zócalo.mp4",
   "/assets/zocalos/lumen.mp4",
@@ -23,30 +23,20 @@ const ZOCALOS_VIDEOS = [
   "/assets/zocalos/TELEMEDICINA_ZÓCALO.mp4",
 ];
 
+// Zócalo fijo activo (cambiá este string por el que quieras fijar).
+const ACTIVE_ZOCALO_VIDEO = LEGACY_ZOCALOS_VIDEOS[0];
+
 function ZocalosPlayer() {
-  const [currentIndex, setCurrentIndex] = useState(0);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setCurrentIndex((prev) => (prev + 1) % ZOCALOS_VIDEOS.length);
-    }, 5000);
-
-    return () => clearInterval(interval);
-  }, []);
-
   return (
     <div className="relative w-full h-24 mt-8 overflow-hidden bg-transparent flex items-center justify-center">
-      <AnimatePresence mode="wait">
-        <motion.video
-          key={currentIndex}
-          src={ZOCALOS_VIDEOS[currentIndex]}
-          autoPlay
-          muted
-          loop
-          playsInline
-          className="absolute inset-0 w-full h-full object-contain" 
-        />
-      </AnimatePresence>
+      <video
+        src={ACTIVE_ZOCALO_VIDEO}
+        autoPlay
+        muted
+        loop
+        playsInline
+        className="absolute inset-0 w-full h-full object-contain"
+      />
     </div>
   );
 }
@@ -60,28 +50,28 @@ function ViewManager() {
     league: <LeagueView />,
     fixture: <FixtureView />,
     results: <ResultsView />,
-    prode: <ProdeView />
+    prode: <ProdeView />,
   };
 
   const ComponentToRender = components[currentTab] || components.home;
 
   const viewVariants = {
     initial: { opacity: 0 },
-    animate: { 
+    animate: {
       opacity: 1,
       transition: {
         staggerChildren: 0.1,
-        delayChildren: 0.1
-      }
+        delayChildren: 0.1,
+      },
     },
-    exit: { 
+    exit: {
       opacity: 0,
       transition: {
         staggerChildren: 0.05,
-        staggerDirection: -1, 
-        when: "afterChildren"
-      }
-    }
+        staggerDirection: -1,
+        when: "afterChildren",
+      },
+    },
   };
 
   return (
@@ -95,10 +85,7 @@ function ViewManager() {
           exit="exit"
           className="w-full md:mt-0 mt-10 flex-grow"
         >
-
-
           {ComponentToRender}
-          
         </motion.div>
       </AnimatePresence>
 
