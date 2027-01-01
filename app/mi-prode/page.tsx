@@ -4,9 +4,15 @@ import { useEffect, useState, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/database.types'
 import Link from 'next/link'
-import { calculateProdePoints } from '@/lib/utils'
-
-type Competition = 'liga' | 'futsal'
+import {
+  type Competition,
+  COMPETITION_CHANGE_EVENT,
+  calculateProdePoints,
+  getProdeCompetitions,
+  getStoredCompetition,
+  getTeamBadgeUrl,
+  setStoredCompetition,
+} from '@/lib/utils'
 
 type Team = Database['public']['Tables']['teams']['Row']
 type Match = Database['public']['Tables']['matches']['Row']
@@ -27,34 +33,11 @@ type PredictionState = {
 const COMPETITIONS: { id: Competition; label: string }[] = [
   { id: 'liga', label: 'Liga' },
   { id: 'futsal', label: 'Futsal' },
+  { id: 'futsal_femenino', label: 'Futsal Fem.' },
 ]
 
-function getMonoBadgePath(badge: string | null | undefined, competition: Competition): string | null {
-  if (!badge) return null
-  if (badge.startsWith('/')) return badge
-
-  if (competition === 'futsal') {
-    const file = badge.endsWith('.png') || badge.endsWith('.svg') ? badge : `${badge}.png`
-    return `/assets/futsal/escudos_monocromaticos/${file}`
-  }
-
-  return `/assets/escudos_monocromaticos/${badge}`
-}
-
-function getColorBadgePath(badge: string | null | undefined, competition: Competition): string | null {
-  if (!badge) return null
-  if (badge.startsWith('/')) return badge
-
-  if (competition === 'futsal') {
-    const file = badge.endsWith('.png') || badge.endsWith('.svg') ? badge : `${badge}.png`
-    return `/assets/futsal/escudos_color/${file}`
-  }
-
-  return `/assets/escudos_color/${badge}`
-}
-
 export default function MiProdeView() {
-  const [competition, setCompetition] = useState<Competition>('liga')
+  const [competition, setCompetition] = useState<Competition>(() => getStoredCompetition('liga'))
 
   const [matches, setMatches] = useState<MatchWithTeams[]>([])
   const [availableInstances, setAvailableInstances] = useState<(number | string)[]>([])
@@ -70,6 +53,21 @@ export default function MiProdeView() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
+
+  const handleSelectCompetition = (next: Competition) => {
+    setCompetition(next)
+    setStoredCompetition(next)
+  }
+
+  useEffect(() => {
+    const sync = () => setCompetition(getStoredCompetition('liga'))
+    window.addEventListener(COMPETITION_CHANGE_EVENT, sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener(COMPETITION_CHANGE_EVENT, sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [])
 
   const loadData = useCallback(async (comp: Competition) => {
     setLoading(true)
@@ -92,10 +90,13 @@ export default function MiProdeView() {
       const currentUser = authData.user.id
       setUserId(currentUser)
 
+      const targetCompetitions = getProdeCompetitions(comp)
+
       const { data: matchesData, error: matchesError } = await supabase
         .from('matches')
         .select(`*, home_team:teams!matches_home_team_id_fkey(*), away_team:teams!matches_away_team_id_fkey(*)`)
-        .eq('competition', comp)
+        .in('competition', targetCompetitions)
+        .order('competition', { ascending: true })
         .order('fase', { ascending: true })
         .order('kickoff', { ascending: true })
 
@@ -107,8 +108,8 @@ export default function MiProdeView() {
       const isMatchComplete = (m: MatchWithTeams) =>
         m.status === 'finished' && m.home_goals !== null && m.away_goals !== null
 
-      const maxRegularFase = comp === 'futsal' ? 7 : 11
-      const playoffStartFase = comp === 'futsal' ? 8 : 12
+      const maxRegularFase = comp === 'liga' ? 11 : 7
+      const playoffStartFase = comp === 'liga' ? 12 : 8
 
       const regComplete =
         fetchedMatches.filter((m) => m.fase >= 1 && m.fase <= maxRegularFase).length > 0 &&
@@ -316,7 +317,7 @@ export default function MiProdeView() {
     )
   }
 
-  const maxRegularFase = competition === 'futsal' ? 4 : 11
+  const maxRegularFase = competition === 'liga' ? 11 : 7
   const isMatchComplete = (m: MatchWithTeams) =>
     m.status === 'finished' && m.home_goals !== null && m.away_goals !== null
   const regularComplete =
@@ -337,6 +338,8 @@ export default function MiProdeView() {
     : matches.filter((m) =>
         typeof currentInstance === 'number' ? m.fase === currentInstance : m.round_name === currentInstance
       )
+
+  const titleLabel = competition === 'liga' ? 'Liga' : 'Futsal (Masc. + Fem.)'
 
   return (
     <div className="relative w-full min-h-screen pb-20">
@@ -367,7 +370,6 @@ export default function MiProdeView() {
       `}</style>
 
       <div className="relative z-10 w-full max-w-4xl mx-auto px-4 py-8 md:py-10">
-        {/* Solapa Liga / Futsal */}
         <div className="flex justify-center mb-6 animate-fade-up" style={{ animationDelay: '30ms' }}>
           <div className="inline-flex p-1 rounded-full bg-white/60 backdrop-blur-sm border border-white shadow-xs">
             {COMPETITIONS.map((item) => {
@@ -376,8 +378,8 @@ export default function MiProdeView() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setCompetition(item.id)}
-                  className={`px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
+                  onClick={() => handleSelectCompetition(item.id)}
+                  className={`px-4 md:px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
                     active
                       ? 'bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white shadow-xs'
                       : 'text-[#1e1e1e] hover:bg-white/70'
@@ -392,7 +394,7 @@ export default function MiProdeView() {
 
         <div className="flex justify-between items-center w-full animate-fade-up mb-8 text-center" style={{ animationDelay: '100ms' }}>
           <h1 className="text-2xl md:text-5xl font-black tracking-tight text-[#1e1e1e] mb-2">
-            Mi Prode · {competition === 'liga' ? 'Liga' : 'Futsal'}
+            Mi Prode · {titleLabel}
           </h1>
 
           <div className="bottom-0 left-0 p-4 z-50 flex justify-center">
@@ -470,7 +472,6 @@ export default function MiProdeView() {
                 <PredictionCard
                   key={match.id}
                   match={match}
-                  competition={competition}
                   prediction={pred}
                   isLocked={isLocked}
                   earnedPoints={earnedPoints}
@@ -488,7 +489,6 @@ export default function MiProdeView() {
 
 interface PredictionCardProps {
   match: MatchWithTeams
-  competition: Competition
   prediction: PredictionState
   isLocked: boolean
   earnedPoints: number | null
@@ -498,7 +498,6 @@ interface PredictionCardProps {
 
 function PredictionCard({
   match,
-  competition,
   prediction,
   isLocked,
   earnedPoints,
@@ -509,8 +508,9 @@ function PredictionCard({
   const dayMonth = matchDate.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })
   const time = matchDate.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
 
-  const homeBadge = getMonoBadgePath(match.home_team?.badge_svg, competition)
-  const awayBadge = getMonoBadgePath(match.away_team?.badge_svg, competition)
+  const matchComp = match.competition
+  const homeBadge = getTeamBadgeUrl(match.home_team?.badge_svg, matchComp, 'mono')
+  const awayBadge = getTeamBadgeUrl(match.away_team?.badge_svg, matchComp, 'mono')
 
   return (
     <div
@@ -528,13 +528,13 @@ function PredictionCard({
             src={homeBadge}
             alt=""
             onError={(e) => {
-              const fallback = getColorBadgePath(match.home_team?.badge_svg, competition)
+              const fallback = getTeamBadgeUrl(match.home_team?.badge_svg, matchComp, 'color')
               if (fallback && e.currentTarget.src !== window.location.origin + fallback) {
                 e.currentTarget.src = fallback
               }
             }}
             className={`absolute top-1/2 left-0 w-24 h-24 md:w-32 md:h-32 object-contain pointer-events-none opacity-5 -translate-y-1/2 ${
-              competition === 'futsal' ? 'grayscale' : ''
+              matchComp !== 'liga' ? 'grayscale' : ''
             }`}
           />
         )}
@@ -616,13 +616,13 @@ function PredictionCard({
             src={awayBadge}
             alt=""
             onError={(e) => {
-              const fallback = getColorBadgePath(match.away_team?.badge_svg, competition)
+              const fallback = getTeamBadgeUrl(match.away_team?.badge_svg, matchComp, 'color')
               if (fallback && e.currentTarget.src !== window.location.origin + fallback) {
                 e.currentTarget.src = fallback
               }
             }}
             className={`absolute top-1/2 right-0 w-24 h-24 md:w-32 md:h-32 object-contain pointer-events-none opacity-5 -translate-y-1/2 ${
-              competition === 'futsal' ? 'grayscale' : ''
+              matchComp !== 'liga' ? 'grayscale' : ''
             }`}
           />
         )}
