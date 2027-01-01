@@ -2,9 +2,14 @@
 
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import { calculateProdePoints } from '@/lib/utils'
-
-type Competition = 'liga' | 'futsal'
+import {
+  type Competition,
+  COMPETITION_CHANGE_EVENT,
+  calculateProdePoints,
+  getProdeCompetitions,
+  getStoredCompetition,
+  setStoredCompetition,
+} from '@/lib/utils'
 
 type UserStanding = {
   id: string
@@ -19,10 +24,11 @@ type TopStanding = UserStanding & { fase: number }
 const COMPETITIONS: { id: Competition; label: string }[] = [
   { id: 'liga', label: 'Liga' },
   { id: 'futsal', label: 'Futsal' },
+  { id: 'futsal_femenino', label: 'Futsal Fem.' },
 ]
 
 export default function ProdeView() {
-  const [competition, setCompetition] = useState<Competition>('liga')
+  const [competition, setCompetition] = useState<Competition>(() => getStoredCompetition('liga'))
   const [standings, setStandings] = useState<UserStanding[]>([])
   const [topCurrent, setTopCurrent] = useState<TopStanding[]>([])
   const [topPast, setTopPast] = useState<TopStanding[]>([])
@@ -32,6 +38,23 @@ export default function ProdeView() {
   const [isFadingOut, setIsFadingOut] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const [activeRow, setActiveRow] = useState(0)
+
+  const handleSelectCompetition = (next: Competition) => {
+    setCompetition(next)
+    setStoredCompetition(next)
+  }
+
+  useEffect(() => {
+    const syncCompetition = () => {
+      setCompetition(getStoredCompetition('liga'))
+    }
+    window.addEventListener(COMPETITION_CHANGE_EVENT, syncCompetition)
+    window.addEventListener('storage', syncCompetition)
+    return () => {
+      window.removeEventListener(COMPETITION_CHANGE_EVENT, syncCompetition)
+      window.removeEventListener('storage', syncCompetition)
+    }
+  }, [])
 
   const loadData = useCallback(async (comp: Competition) => {
     setLoading(true)
@@ -111,12 +134,13 @@ export default function ProdeView() {
         setTopCurrent((topCurrentRes.data as TopStanding[]) || [])
         setTopPast((topPastRes.data as TopStanding[]) || [])
       } else {
-        // Futsal: calculo por competencia desde matches + predictions + profiles
-        const [matchesRes, profilesRes, _] = await Promise.all([
+        // Futsal y Futsal Femenino unificados en el mismo prode
+        const prodeComps = getProdeCompetitions(comp)
+        const [matchesRes, profilesRes] = await Promise.all([
           supabase
             .from('matches')
-            .select('id, fase, home_goals, away_goals, status')
-            .eq('competition', 'futsal'),
+            .select('id, fase, home_goals, away_goals, status, competition')
+            .in('competition', prodeComps),
           supabase.from('profiles').select('id, display_name, email'),
           minimumLoadTimePromise,
         ])
@@ -130,6 +154,7 @@ export default function ProdeView() {
           home_goals: number | null
           away_goals: number | null
           status: string
+          competition: string
         }[]
         const matchMap = new Map(futsalMatches.map((m) => [m.id, m]))
 
@@ -276,6 +301,8 @@ export default function ProdeView() {
     )
   }
 
+  const titleLabel = competition === 'liga' ? 'Liga' : 'Futsal (Masc. + Fem.)'
+
   return (
     <div className="relative w-full min-h-screen py-5 overflow-hidden">
       <style>{`
@@ -290,7 +317,7 @@ export default function ProdeView() {
       `}</style>
 
       <div className="relative z-10 w-full max-w-5xl mx-auto py-5">
-        {/* Solapa Liga / Futsal */}
+        {/* Solapa Liga / Futsal / Futsal Femenino */}
         <div className="flex justify-center mb-6 animate-fade-up" style={{ animationDelay: '30ms' }}>
           <div className="inline-flex p-1 rounded-full bg-white/60 backdrop-blur-sm border border-white shadow-xs">
             {COMPETITIONS.map((item) => {
@@ -299,8 +326,8 @@ export default function ProdeView() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setCompetition(item.id)}
-                  className={`px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
+                  onClick={() => handleSelectCompetition(item.id)}
+                  className={`px-4 md:px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
                     active
                       ? 'bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white shadow-xs'
                       : 'text-[#1e1e1e] hover:bg-white/70'
@@ -316,7 +343,7 @@ export default function ProdeView() {
         <div className="w-full max-w-3xl mx-auto space-y-12 px-2 md:px-0 flex flex-col">
           <div className="animate-fade-up mb-2 flex flex-col items-center justify-center" style={{ animationDelay: '100ms' }}>
             <h2 className="text-3xl md:text-5xl font-bold text-[#1e1e1e] tracking-tight text-center">
-              Prode · {competition === 'liga' ? 'Liga' : 'Futsal'}
+              Prode · {titleLabel}
             </h2>
           </div>
 
