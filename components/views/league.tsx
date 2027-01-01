@@ -3,9 +3,13 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/database.types'
-import { getTeamBadgeUrl } from '@/lib/utils'
-
-type Competition = 'liga' | 'futsal'
+import {
+  type Competition,
+  COMPETITION_CHANGE_EVENT,
+  getStoredCompetition,
+  getTeamBadgeUrl,
+  setStoredCompetition,
+} from '@/lib/utils'
 
 type Team = Database['public']['Tables']['teams']['Row']
 type Match = Database['public']['Tables']['matches']['Row']
@@ -44,12 +48,13 @@ type PlayoffTie = {
 const COMPETITIONS: { id: Competition; label: string }[] = [
   { id: 'liga', label: 'Liga' },
   { id: 'futsal', label: 'Futsal' },
+  { id: 'futsal_femenino', label: 'Futsal Fem.' },
 ]
 
 const FUTSAL_ZONES = ['A', 'B', 'C', 'D']
 
 export default function LeagueView() {
-  const [competition, setCompetition] = useState<Competition>('liga')
+  const [competition, setCompetition] = useState<Competition>(() => getStoredCompetition('liga'))
   const [standings, setStandings] = useState<TeamStanding[]>([])
   const [zoneStandings, setZoneStandings] = useState<Record<string, TeamStanding[]>>({})
 
@@ -65,7 +70,25 @@ export default function LeagueView() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [activeRow, setActiveRow] = useState(0)
   const [activeBracket, setActiveBracket] = useState(0)
-  const totalBrackets = competition === 'futsal' ? 12 : 8
+  const isFutsalLike = competition !== 'liga'
+  const totalBrackets = isFutsalLike ? 12 : 8
+
+  const handleSelectCompetition = (next: Competition) => {
+    setCompetition(next)
+    setStoredCompetition(next)
+  }
+
+  useEffect(() => {
+    const syncCompetition = () => {
+      setCompetition(getStoredCompetition('liga'))
+    }
+    window.addEventListener(COMPETITION_CHANGE_EVENT, syncCompetition)
+    window.addEventListener('storage', syncCompetition)
+    return () => {
+      window.removeEventListener(COMPETITION_CHANGE_EVENT, syncCompetition)
+      window.removeEventListener('storage', syncCompetition)
+    }
+  }, [])
 
   const loadData = useCallback(async (comp: Competition) => {
     setLoading(true)
@@ -95,8 +118,9 @@ export default function LeagueView() {
         stats[t.id] = { ...t, pj: 0, pg: 0, pe: 0, pp: 0, pts: 0, gf: 0, gc: 0 }
       })
 
+      const futsalLike = comp !== 'liga'
       const regularMatches = matchesData.filter((m) =>
-        comp === 'futsal' ? m.stage_type === 'group' || (!m.round_name && m.fase <= 3) : !m.round_name && m.fase < 10
+        futsalLike ? m.stage_type === 'group' || (!m.round_name && m.fase <= 3) : !m.round_name && m.fase < 10
       )
 
       regularMatches.forEach((m) => {
@@ -139,7 +163,7 @@ export default function LeagueView() {
       const sortedStandings = sortTeams(Object.values(stats))
       setStandings(sortedStandings)
 
-      if (comp === 'futsal') {
+      if (futsalLike) {
         const byZone: Record<string, TeamStanding[]> = {}
         FUTSAL_ZONES.forEach((z) => {
           byZone[z] = sortTeams(Object.values(stats).filter((t) => (t.zone_code || '').toUpperCase() === z))
@@ -159,7 +183,7 @@ export default function LeagueView() {
       )
       const dbThird = playoffTies.find((t) => t.round_name?.toLowerCase().includes('tercer'))
 
-      if (comp === 'futsal') {
+      if (futsalLike) {
         const playinLabels = ['2A vs 3D', '2B vs 3C', '2C vs 3B', '2D vs 3A']
         setPlayins(
           Array.from({ length: 4 }).map((_, i) => dbPlayins[i] || createEmptyTie(`p-${i}`, undefined, undefined, playinLabels[i]))
@@ -326,6 +350,8 @@ export default function LeagueView() {
     )
   }
 
+  const activeZones = competition === 'futsal_femenino' ? ['A'] : FUTSAL_ZONES
+
   return (
     <div className="relative w-full min-h-screen py-5 overflow-hidden">
       <style>{`
@@ -340,7 +366,7 @@ export default function LeagueView() {
       `}</style>
 
       <div className="relative z-10 w-full max-w-5xl mx-auto py-5">
-        {/* Solapa Liga / Futsal */}
+        {/* Solapa Liga / Futsal / Futsal Femenino */}
         <div className="flex justify-center mb-6 animate-fade-up" style={{ animationDelay: '30ms' }}>
           <div className="inline-flex p-1 rounded-full bg-white/60 backdrop-blur-sm border border-white shadow-xs">
             {COMPETITIONS.map((item) => {
@@ -349,8 +375,8 @@ export default function LeagueView() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setCompetition(item.id)}
-                  className={`px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
+                  onClick={() => handleSelectCompetition(item.id)}
+                  className={`px-4 md:px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider cursor-pointer transition-all ${
                     active
                       ? 'bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white shadow-xs'
                       : 'text-[#1e1e1e] hover:bg-white/70'
@@ -368,18 +394,18 @@ export default function LeagueView() {
           <div className="w-full">
             <div className="animate-fade-up mb-8 flex flex-col items-center justify-center" style={{ animationDelay: '100ms' }}>
               <h2 className="text-3xl md:text-5xl font-bold text-[#1e1e1e] tracking-tight text-center">
-                {competition === 'futsal' ? 'Posiciones por Zona' : 'Posiciones'}
+                {isFutsalLike ? 'Posiciones por Zona' : 'Posiciones'}
               </h2>
-              {competition === 'futsal' && (
+              {isFutsalLike && (
                 <p className="text-xs md:text-sm font-semibold text-black/60 mt-2 text-center">
                   1ro pasa directo a Cuartos · 2do y 3ro juegan Repechaje
                 </p>
               )}
             </div>
 
-            {competition === 'futsal' ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {FUTSAL_ZONES.map((zone, zIdx) => {
+            {isFutsalLike ? (
+              <div className={`grid grid-cols-1 ${activeZones.length > 1 ? 'md:grid-cols-2' : ''} gap-6`}>
+                {activeZones.map((zone, zIdx) => {
                   const zoneTeams = zoneStandings[zone] || []
                   return (
                     <div
@@ -388,9 +414,9 @@ export default function LeagueView() {
                       style={{ animationDelay: `${200 + zIdx * 80}ms` }}
                     >
                       <div className="bg-linear-to-l from-[#2980FF] to-[#043AB7] text-white px-4 py-2 font-black uppercase tracking-wider text-sm">
-                        Zona {zone}
+                        {competition === 'futsal_femenino' ? 'Tabla General' : `Zona ${zone}`}
                       </div>
-                      <StandingsTable teams={zoneTeams} competition="futsal" activeRow={activeRow} compact />
+                      <StandingsTable teams={zoneTeams} competition={competition} activeRow={activeRow} compact />
                     </div>
                   )
                 })}
@@ -410,15 +436,13 @@ export default function LeagueView() {
             <div className="animate-fade-up mb-8 flex flex-col items-center justify-center" style={{ animationDelay: '400ms' }}>
               <h2 className="text-3xl md:text-5xl font-bold text-[#1e1e1e] tracking-tight mb-2 text-center">Fase Final</h2>
               <p className="text-sm md:text-base font-bold text-black/70 border-b-2 border-[#043AB7] pb-1 text-center">
-                {competition === 'futsal' ? 'Repechaje y Playoffs' : 'Los cruces hasta el momento'}
+                {isFutsalLike ? 'Repechaje y Playoffs' : 'Los cruces hasta el momento'}
               </p>
             </div>
 
             <div className="w-full pb-6">
-              <div
-                className={`flex flex-col md:flex-row justify-between gap-6 md:gap-3 relative z-10 items-center md:items-stretch`}
-              >
-                {competition === 'futsal' && playins.length > 0 && (
+              <div className="flex flex-col md:flex-row justify-between gap-6 md:gap-3 relative z-10 items-center md:items-stretch">
+                {isFutsalLike && playins.length > 0 && (
                   <div className="flex flex-col gap-4 w-full md:w-1/4 justify-around">
                     <h3 className="text-xs font-black uppercase text-center text-[#043AB7] tracking-wider">Repechaje</h3>
                     {playins.map((tie, idx) => (
@@ -434,8 +458,8 @@ export default function LeagueView() {
                   </div>
                 )}
 
-                <div className={`flex flex-col gap-4 w-full ${competition === 'futsal' ? 'md:w-1/4' : 'md:w-1/3'} justify-around`}>
-                  {competition === 'futsal' && (
+                <div className={`flex flex-col gap-4 w-full ${isFutsalLike ? 'md:w-1/4' : 'md:w-1/3'} justify-around`}>
+                  {isFutsalLike && (
                     <h3 className="text-xs font-black uppercase text-center text-[#043AB7] tracking-wider">Cuartos</h3>
                   )}
                   {quarters.map((tie, idx) => (
@@ -443,15 +467,15 @@ export default function LeagueView() {
                       key={tie.id}
                       tie={tie}
                       competition={competition}
-                      playoffLabel={competition === 'futsal' ? `1${FUTSAL_ZONES[idx]} vs Gan. R${idx + 1}` : getQuarterFinalLabel(idx)}
+                      playoffLabel={isFutsalLike ? `1${FUTSAL_ZONES[idx]} vs Gan. R${idx + 1}` : getQuarterFinalLabel(idx)}
                       delay={500 + idx * 100}
-                      isActive={activeBracket === (competition === 'futsal' ? idx + 4 : idx)}
+                      isActive={activeBracket === (isFutsalLike ? idx + 4 : idx)}
                     />
                   ))}
                 </div>
 
-                <div className={`flex flex-col gap-6 w-full ${competition === 'futsal' ? 'md:w-1/4' : 'md:w-1/3'} justify-around md:py-10 mt-4 md:mt-0`}>
-                  {competition === 'futsal' && (
+                <div className={`flex flex-col gap-6 w-full ${isFutsalLike ? 'md:w-1/4' : 'md:w-1/3'} justify-around md:py-10 mt-4 md:mt-0`}>
+                  {isFutsalLike && (
                     <h3 className="text-xs font-black uppercase text-center text-[#043AB7] tracking-wider">Semis</h3>
                   )}
                   {semis.map((tie, idx) => (
@@ -461,19 +485,19 @@ export default function LeagueView() {
                       competition={competition}
                       playoffLabel={getSemiLabel(idx)}
                       delay={900 + idx * 120}
-                      isActive={activeBracket === (competition === 'futsal' ? idx + 8 : idx + 4)}
+                      isActive={activeBracket === (isFutsalLike ? idx + 8 : idx + 4)}
                     />
                   ))}
                 </div>
 
-                <div className={`flex flex-col w-full ${competition === 'futsal' ? 'md:w-1/4' : 'md:w-1/3'} mt-4 md:mt-0 relative justify-center gap-8 md:gap-4`}>
+                <div className={`flex flex-col w-full ${isFutsalLike ? 'md:w-1/4' : 'md:w-1/3'} mt-4 md:mt-0 relative justify-center gap-8 md:gap-4`}>
                   <div className="flex flex-col justify-center">
                     <BracketCard
                       tie={finalTie}
                       competition={competition}
                       playoffLabel="Ganador S1 vs Ganador S2"
                       delay={1200}
-                      isActive={activeBracket === (competition === 'futsal' ? 10 : 6)}
+                      isActive={activeBracket === (isFutsalLike ? 10 : 6)}
                       isFinal
                     />
                   </div>
@@ -488,7 +512,7 @@ export default function LeagueView() {
                         competition={competition}
                         playoffLabel="Perdedor S1 vs Perdedor S2"
                         delay={1400}
-                        isActive={activeBracket === (competition === 'futsal' ? 11 : 7)}
+                        isActive={activeBracket === (isFutsalLike ? 11 : 7)}
                       />
                     </div>
                   </div>
@@ -535,7 +559,7 @@ function StandingsTable({
       </thead>
       <tbody>
         {teams.map((team, idx) => {
-          const badge = getTeamBadgeUrl(team.badge_svg, competition)
+          const badge = getTeamBadgeUrl(team.badge_svg, competition, 'mono')
           const zoneBadgeClass =
             competition === 'futsal'
               ? idx === 0
@@ -618,8 +642,8 @@ function BracketCard({
   const t1Short = tie.team1?.short_name || tie.team1?.name || tie.seed1 || localLabel
   const t2Short = tie.team2?.short_name || tie.team2?.name || tie.seed2 || visitLabel
 
-  const t1Badge = getTeamBadgeUrl(tie.team1?.badge_svg, competition)
-  const t2Badge = getTeamBadgeUrl(tie.team2?.badge_svg, competition)
+  const t1Badge = getTeamBadgeUrl(tie.team1?.badge_svg, competition, 'mono')
+  const t2Badge = getTeamBadgeUrl(tie.team2?.badge_svg, competition, 'mono')
 
   const isT1Winner = tie.isFinished && tie.winnerId === tie.team1?.id
   const isT2Winner = tie.isFinished && tie.winnerId === tie.team2?.id
